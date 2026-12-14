@@ -1,0 +1,11 @@
+<resources>
+    <string name="service_info">只在你启动任务后查找 Edge 的战斗状态。关闭仅观察模式后，对手动面板执行一次点击。可用悬浮条停止，收到音量减键时也会停止。不截图，不联网。</string>
+    <style name="AppTheme" parent="android:style/Theme.Material.Light.NoActionBar">
+        <item name="android:fontFamily">sans</item>
+        <item name="android:colorAccent">#096957</item>
+        <item name="android:statusBarColor">#F3F6F5</item>
+        <item name="android:navigationBarColor">#103932</item>
+        <item name="android:windowLightStatusBar">true</item>
+        <item name="android:windowBackground">#F3F6F5</item>
+    </style>
+</resources>
