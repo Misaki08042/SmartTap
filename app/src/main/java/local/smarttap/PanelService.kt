@@ -20,17 +20,15 @@ class PanelService : AccessibilityService() {
     private val io = Handler(worker.looper)
     private val store by lazy { Store(this) }
     private var bar: FloatingBar? = null
-    private var options = Options(1000,1500,true)
-    private var gate = Gate(1500,true)
+    private var options = Options(300,500,true)
+    private var gate = Gate(500,true)
     private var finder = Finder()
     private var startAt = 0L
     private var beforePause = 0L
     private var scansAt = 0L
     private var busy = false
-    private var fastQueued = false
+    private var nextAt = Long.MAX_VALUE
     private var verified = 0
-    private var accepted = false
-    private var previous = ""
     @Volatile private var generation = 0
     @Volatile var running = false
         private set
@@ -53,9 +51,7 @@ class PanelService : AccessibilityService() {
         gate = Gate(o.cooldown,o.observe)
         finder = Finder()
         verified = 0
-        accepted = false
         beforePause = 0
-        previous = ""
         status = "等待启动"
         val candidate = FloatingBar(this)
         try {
@@ -83,7 +79,8 @@ class PanelService : AccessibilityService() {
             status = "正在检查"
             store.session(true)
             store.note(if (options.observe) "开始观察" else "开始自动点击")
-            ui.post(scan)
+            io.post { gate.resetSample() }
+            queue(now())
             ui.postDelayed(tick,1000)
         }
         draw()
@@ -104,7 +101,7 @@ class PanelService : AccessibilityService() {
         running = false
         generation++
         busy = false
-        fastQueued = false
+        nextAt = Long.MAX_VALUE
         ui.removeCallbacksAndMessages(null)
         io.removeCallbacksAndMessages(null)
     }
@@ -127,13 +124,19 @@ class PanelService : AccessibilityService() {
     }
 
     override fun onAccessibilityEvent(e: AccessibilityEvent) {
-        if (!running || busy || fastQueued) return
-        if (e.packageName?.toString() != Panel.EDGE) return
-        val delay = maxOf(90L,350L-(now()-scansAt))
-        if (delay >= options.interval) return
-        fastQueued = true
-        ui.removeCallbacks(scan)
-        ui.postDelayed(scan,delay)
+        if (!running || e.packageName?.toString() != Panel.EDGE) return
+        queue(ScanTiming.eventAt(scansAt,now()))
+    }
+
+    // All scheduling lives on the UI thread, with at most one query in flight.
+    private fun queue(requested: Long) {
+        val due = ScanTiming.earlier(nextAt,requested)
+        if (due == nextAt) return
+        nextAt = due
+        if (!busy) {
+            ui.removeCallbacks(scan)
+            ui.postDelayed(scan,maxOf(0L,due-now()))
+        }
     }
 
     private fun unlocked() = getSystemService(PowerManager::class.java).isInteractive &&
@@ -162,7 +165,7 @@ class PanelService : AccessibilityService() {
 
     private val scan = Runnable { scheduleScan() }
     private fun scheduleScan() {
-        fastQueued = false
+        nextAt = Long.MAX_VALUE
         if (!running || busy) return
         scansAt = now()
         busy = true
@@ -170,66 +173,67 @@ class PanelService : AccessibilityService() {
         val f = finder
         val g = gate
         val valid = { id == generation && running }
+        val interval = options.interval
         io.post {
             var confirmed = false
-            var rejected = false
+            var followUp = interval
             val result = try {
                 val root = active()
-                when {
-                    root == null -> "等候可用窗口"
-                    root.packageName?.toString() != Panel.EDGE -> "等待 Edge 前台"
-                    else -> {
-                        val hit = f.find(root,valid)
-                        if (!valid()) return@post
-                        val state = hit?.second
-                        when (g.step(state,now())) {
-                            Gate.Action.SEND -> {
-                                accepted = false
-                                accepted = f.click(hit!!.first,::active,valid) { tap(it,valid) }
-                                rejected = !accepted
-                                if (accepted) "已发出 · 等待自动"
-                                else "未受理 · 请检查"
-                            }
-                            Gate.Action.CONFIRMED -> {
-                                confirmed = accepted
-                                accepted = false
-                                if (confirmed) "自动 · 已确认" else "自动 · 等待中"
-                            }
-                            Gate.Action.WAIT -> "等待自动确认"
-                            Gate.Action.TIMEOUT -> "未确认 · 请检查"
-                            Gate.Action.COOLING -> "手动 · 冷却中"
-                            Gate.Action.WATCH -> when (state) {
-                                Battle.AUTO -> "自动 · 等待中"
-                                Battle.MANUAL -> "手动 · 已识别"
-                                null -> "等待战斗面板"
+                if (root == null || root.packageName?.toString() != Panel.EDGE) {
+                    g.resetSample()
+                    if (root == null) "等候可用窗口" else "等待 Edge 前台"
+                } else {
+                    val hit = f.find(root,valid)
+                    if (!valid()) return@post
+                    val state = hit?.second
+                    val action = g.step(state,now())
+                    val message = when (action) {
+                        Gate.Action.SEND, Gate.Action.RETRY -> {
+                            val accepted = f.click(hit!!.first,::active,valid) { tap(it,valid) }
+                            g.submitted(now(),accepted)
+                            when {
+                                !accepted -> "检查遮挡 · 重试中"
+                                action == Gate.Action.RETRY -> "重试已发出"
+                                else -> "已发出 · 等待自动"
                             }
                         }
+                        Gate.Action.CONFIRMED -> {
+                            confirmed = true
+                            "自动 · 已确认"
+                        }
+                        Gate.Action.WAIT -> "等待自动确认"
+                        Gate.Action.VERIFY -> "手动 · 再次核对"
+                        Gate.Action.COOLING -> "手动 · 冷却中"
+                        Gate.Action.WATCH -> when (state) {
+                            Battle.AUTO -> "自动 · 等待中"
+                            Battle.MANUAL -> "手动 · 已识别"
+                            null -> "等待战斗面板"
+                        }
                     }
+                    followUp = g.nextDelay(now(),interval)
+                    message
                 }
-            } catch (e: RuntimeException) { "读取异常 · 重试" }
+            } catch (e: RuntimeException) {
+                g.resetSample()
+                followUp = minOf(250L,interval)
+                "读取异常 · 重试"
+            }
             ui.post finish@{
                 if (!valid()) return@finish
                 busy = false
-                if (rejected) {
-                    toggle()
-                    gate = Gate(options.cooldown,options.observe)
-                    status = "检查遮挡后继续"
-                    store.note("手势未提交，检查页面和控制条位置后继续")
-                    draw()
-                    return@finish
-                }
                 if (confirmed) {
                     verified++
                     store.confirm()
                 }
-                if (result != previous) {
-                    if (confirmed || result.contains("检查") || result.contains("发出") ||
-                        result.contains("异常") || result.contains("识别")) store.note(result)
-                    previous = result
+                if (result != status || confirmed) {
+                    if (confirmed || result.contains("发出") || result.contains("异常") ||
+                        result.contains("识别") || result.contains("遮挡")) store.note(result)
                     status = result
                     draw()
-                } else status = result
-                ui.postDelayed(scan,options.interval)
+                }
+                val requested = nextAt
+                nextAt = Long.MAX_VALUE
+                queue(ScanTiming.earlier(requested,now()+followUp))
             }
         }
     }

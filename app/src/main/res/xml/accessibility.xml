@@ -6,5 +6,5 @@
     android:canRequestFilterKeyEvents="true"
     android:canPerformGestures="true"
     android:canRetrieveWindowContent="true"
-    android:notificationTimeout="80"
+    android:notificationTimeout="30"
     android:settingsActivity="local.smarttap.MainActivity" />

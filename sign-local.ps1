@@ -20,7 +20,7 @@ try {
     }
     $inputApk = 'app\build\outputs\apk\release\app-release-unsigned.apk'
     New-Item -Type Directory -Force 'dist' | Out-Null
-    $apk = 'dist\SmartTap-0.1.1.apk'
+    $apk = 'dist\SmartTap-0.2.0.apk'
     & "$tools\apksigner.bat" sign --ks $key --ks-pass env:SMARTTAP_SIGN --out $apk $inputApk
     if ($LASTEXITCODE) { throw 'Signing failed' }
     & "$tools\apksigner.bat" verify --verbose --print-certs $apk
