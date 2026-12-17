@@ -30,8 +30,6 @@
 .\sign-local.ps1
 ```
 
-签名脚本适用于 Windows，需要 JAVA_HOME、ANDROID_HOME 和 PATH 中的 keytool。签名文件仅保存在当前用户的 .smarttap-tools/signing 目录，密码由 Windows DPAPI 保护。同一安装的后续升级需保留签名密钥和解密能力。不要将该目录放进源码包。调试构建可使用 assembleDebug，调试签名与本地正式签名不同。
-
 ## 范围
 
 本版是战斗面板专用版。没有加入通用多目标编辑、图片模板、OCR 和固定坐标连点。使用 Android 原生 HandlerThread 单线程串行读取和 SharedPreferences 持久化。测试中的八小时指离散状态序列模拟，不是实机续航或稳定性测试。
